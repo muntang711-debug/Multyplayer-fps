@@ -22,65 +22,194 @@
             pointer-events: none;
             z-index: 10;
         }
+        /* 게임 시작 전 화면을 가리는 반투명 검은색 막을 만듭니다 */
+        #blocker {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 20;
+        }
+        #instructions {
+            font-size: 24px;
+            cursor: pointer;
+            text-align: center;
+            line-height: 1.5;
+        }
     </style>
 </head>
 <body>
-    <div id="ui">멀티플레이어 FPS 게임 서버 연결 중...</div>
+    <div id="ui">서버 연결 중...</div>
+    
+    <!-- 시작 안내 화면 -->
+    <div id="blocker">
+        <div id="instructions">
+            <strong>화면을 클릭하여 게임 시작</strong><br><br>
+            이동: W, A, S, D<br>
+            점프: SPACE 바<br>
+            시야 이동: 마우스
+        </div>
+    </div>
 
-    <!-- 3D 그래픽 라이브러리(Three.js)와 실시간 통신 라이브러리(Socket.io) 가져오기 -->
+    <!-- 필요한 라이브러리 스크립트 3개 (Three.js, 시야컨트롤, Socket.io) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
     <script src="/socket.io/socket.io.js"></script>
     
     <script>
-        // 서버와 연결을 시도합니다.
+        // 1. 서버 통신 설정
         const socket = io();
         const uiText = document.getElementById('ui');
 
         socket.on('connect', () => {
-            uiText.innerText = "서버 연결 완료! 게임 화면 준비 중...";
+            uiText.innerText = "서버 연결 완료!";
         });
 
-        // 3D 공간(Scene), 카메라(Camera), 렌더러(Renderer) 세팅
+        // 2. 3D 기본 환경 설정 (Scene, Camera, Renderer)
         const scene = new THREE.Scene();
-        scene.background = new THREE.Color(0x87CEEB); // 배경을 하늘색으로 설정
+        scene.background = new THREE.Color(0x87CEEB);
 
         const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
         const renderer = new THREE.WebGLRenderer({ antialias: true });
-        
         renderer.setSize(window.innerWidth, window.innerHeight);
         document.body.appendChild(renderer.domElement);
 
-        // 조명 추가 (물체가 어둡게 보이지 않도록 전체적인 빛과 방향 빛을 줍니다)
+        // 조명 설정
         const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
         scene.add(ambientLight);
         const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
         directionalLight.position.set(10, 20, 15);
         scene.add(directionalLight);
 
-        // 넓은 초록색 바닥 평면 생성
-        const floorGeometry = new THREE.PlaneGeometry(100, 100);
+        // 바닥 설정
+        const floorGeometry = new THREE.PlaneGeometry(200, 200);
         const floorMaterial = new THREE.MeshStandardMaterial({ color: 0x34a853 });
         const floor = new THREE.Mesh(floorGeometry, floorMaterial);
-        floor.rotation.x = -Math.PI / 2; // 평면이 서 있지 않고 바닥으로 눕도록 회전
+        floor.rotation.x = -Math.PI / 2;
         scene.add(floor);
 
-        // 플레이어 시점 위치 설정 (눈높이 y=2, 뒤로 약간 물러난 z=10)
-        camera.position.set(0, 2, 10);
+        // 3. FPS 시야 조작 (PointerLockControls) 설정
+        const controls = new THREE.PointerLockControls(camera, document.body);
+        const blocker = document.getElementById('blocker');
+        const instructions = document.getElementById('instructions');
 
-        // 브라우저 창 크기가 바뀔 때 화면 비율 자동 조절
+        // 안내문을 클릭하면 마우스 커서가 숨겨지고 게임 조작이 시작됩니다.
+        instructions.addEventListener('click', () => {
+            controls.lock();
+        });
+
+        // 잠금 상태(게임 중)일 때 시작 화면 숨기기
+        controls.addEventListener('lock', () => {
+            blocker.style.display = 'none';
+        });
+
+        // 잠금 해제(ESC 누름)일 때 시작 화면 보이기
+        controls.addEventListener('unlock', () => {
+            blocker.style.display = 'flex';
+        });
+
+        scene.add(controls.getObject());
+
+        // 4. 키보드 이동 변수 및 이벤트 설정
+        let moveForward = false;
+        let moveBackward = false;
+        let moveLeft = false;
+        let moveRight = false;
+        let canJump = false;
+
+        const onKeyDown = function (event) {
+            switch (event.code) {
+                case 'ArrowUp':
+                case 'KeyW': moveForward = true; break;
+                case 'ArrowLeft':
+                case 'KeyA': moveLeft = true; break;
+                case 'ArrowDown':
+                case 'KeyS': moveBackward = true; break;
+                case 'ArrowRight':
+                case 'KeyD': moveRight = true; break;
+                case 'Space':
+                    if (canJump === true) velocity.y += 350; // 점프 힘
+                    canJump = false;
+                    break;
+            }
+        };
+
+        const onKeyUp = function (event) {
+            switch (event.code) {
+                case 'ArrowUp':
+                case 'KeyW': moveForward = false; break;
+                case 'ArrowLeft':
+                case 'KeyA': moveLeft = false; break;
+                case 'ArrowDown':
+                case 'KeyS': moveBackward = false; break;
+                case 'ArrowRight':
+                case 'KeyD': moveRight = false; break;
+            }
+        };
+
+        document.addEventListener('keydown', onKeyDown);
+        document.addEventListener('keyup', onKeyUp);
+
+        // 5. 물리 엔진(속도와 방향) 설정
+        let prevTime = performance.now();
+        const velocity = new THREE.Vector3(); // 현재 속도
+        const direction = new THREE.Vector3(); // 이동 방향
+
         window.addEventListener('resize', () => {
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
             renderer.setSize(window.innerWidth, window.innerHeight);
         });
 
-        // 초당 60번씩 화면을 계속 새로고침하며 그려주는 반복 함수
+        // 6. 화면을 그려주고 이동을 계산하는 핵심 함수
         function animate() {
             requestAnimationFrame(animate);
+
+            const time = performance.now();
+
+            // 마우스 잠금 상태(게임 플레이 중)일 때만 움직임 계산
+            if (controls.isLocked === true) {
+                // 이전 화면과 현재 화면 사이의 시간 차이
+                const delta = (time - prevTime) / 1000;
+
+                // 마찰력 적용 (키보드에서 손을 떼면 미끄러지듯 멈추게 함)
+                velocity.x -= velocity.x * 10.0 * delta;
+                velocity.z -= velocity.z * 10.0 * delta;
+                
+                // 중력 적용 (점프 후 바닥으로 떨어지게 함)
+                velocity.y -= 9.8 * 100.0 * delta; 
+
+                // 어느 방향을 누르고 있는지 계산
+                direction.z = Number(moveForward) - Number(moveBackward);
+                direction.x = Number(moveRight) - Number(moveLeft);
+                direction.normalize(); // 대각선 이동 시 속도가 너무 빨라지지 않게 보정
+
+                // 누른 방향으로 속도 증가
+                if (moveForward || moveBackward) velocity.z -= direction.z * 400.0 * delta;
+                if (moveLeft || moveRight) velocity.x -= direction.x * 400.0 * delta;
+
+                // 계산된 속도를 실제 캐릭터(카메라)에 적용
+                controls.moveRight(-velocity.x * delta);
+                controls.moveForward(-velocity.z * delta);
+                controls.getObject().position.y += (velocity.y * delta); // 위아래 움직임(점프/추락)
+
+                // 바닥과 충돌 처리 (카메라 높이가 2 이하로 떨어지지 않게 함)
+                if (controls.getObject().position.y < 2) {
+                    velocity.y = 0;
+                    controls.getObject().position.y = 2; // 캐릭터의 눈높이를 2로 유지
+                    canJump = true; // 바닥에 닿았으니 다시 점프 가능
+                }
+            }
+
+            prevTime = time;
             renderer.render(scene, camera);
         }
         
-        // 실행
         animate();
     </script>
 </body>
