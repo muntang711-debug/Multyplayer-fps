@@ -1,4 +1,3 @@
-<!-- public/index.html -->
 <!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -46,7 +45,6 @@
 <body>
     <div id="ui">서버 연결 중...</div>
     
-    <!-- 시작 안내 화면 -->
     <div id="blocker">
         <div id="instructions">
             <strong>화면을 클릭하여 게임 시작</strong><br><br>
@@ -56,18 +54,18 @@
         </div>
     </div>
 
-    <!-- 필요한 라이브러리 스크립트 3개 (Three.js, 시야컨트롤, Socket.io) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
     <script src="/socket.io/socket.io.js"></script>
     
     <script>
-        // 1. 서버 통신 설정
+        // 1. 서버 통신 설정 및 다른 플레이어 관리 객체
         const socket = io();
         const uiText = document.getElementById('ui');
+        const otherPlayers = {}; // 다른 플레이어들의 3D 캐릭터 모델들을 담아둘 공간
 
         socket.on('connect', () => {
-            uiText.innerText = "서버 연결 완료!";
+            uiText.innerText = "서버 연결 완료! (멀티플레이 모드)";
         });
 
         // 2. 3D 기본 환경 설정 (Scene, Camera, Renderer)
@@ -93,22 +91,63 @@
         floor.rotation.x = -Math.PI / 2;
         scene.add(floor);
 
+        // 다른 플레이어의 아바타를 화면에 생성하는 함수
+        function addOtherPlayer(playerInfo) {
+            // 직육면체 상자 모양으로 다른 플레이어 캐릭터를 표현합니다.
+            const avatarGeometry = new THREE.BoxGeometry(1, 2, 1);
+            const avatarMaterial = new THREE.MeshStandardMaterial({ color: playerInfo.color });
+            const avatar = new THREE.Mesh(avatarGeometry, avatarMaterial);
+            
+            avatar.position.set(playerInfo.x, playerInfo.y, playerInfo.z);
+            scene.add(avatar);
+            
+            // 실시간 동기화를 위해 고유 ID를 키값으로 저장해 둡니다.
+            otherPlayers[playerInfo.id] = avatar;
+        }
+
+        // [멀티플레이 네트워킹 이벤트 수신 처리]
+        // 내가 처음 접속했을 때, 이미 방에 있던 모든 플레이어들을 내 화면에 생성합니다.
+        socket.on('currentPlayers', (players) => {
+            Object.keys(players).forEach((id) => {
+                if (id !== socket.id) {
+                    addOtherPlayer(players[id]);
+                }
+            });
+        });
+
+        // 내가 게임을 하던 중 새로운 유저가 들어오면 내 화면에 추가합니다.
+        socket.on('newPlayer', (playerInfo) => {
+            addOtherPlayer(playerInfo);
+        });
+
+        // 다른 플레이어가 돌아다니면 실시간으로 위치를 동기화하여 움직이게 만듭니다.
+        socket.on('playerMoved', (playerInfo) => {
+            if (otherPlayers[playerInfo.id]) {
+                otherPlayers[playerInfo.id].position.set(playerInfo.x, playerInfo.y, playerInfo.z);
+            }
+        });
+
+        // 다른 유저가 접속을 끊으면 내 화면에서 3D 캐릭터 모델을 지워버립니다.
+        socket.on('playerDisconnected', (id) => {
+            if (otherPlayers[id]) {
+                scene.remove(otherPlayers[id]);
+                delete otherPlayers[id];
+            }
+        });
+
         // 3. FPS 시야 조작 (PointerLockControls) 설정
         const controls = new THREE.PointerLockControls(camera, document.body);
         const blocker = document.getElementById('blocker');
         const instructions = document.getElementById('instructions');
 
-        // 안내문을 클릭하면 마우스 커서가 숨겨지고 게임 조작이 시작됩니다.
         instructions.addEventListener('click', () => {
             controls.lock();
         });
 
-        // 잠금 상태(게임 중)일 때 시작 화면 숨기기
         controls.addEventListener('lock', () => {
             blocker.style.display = 'none';
         });
 
-        // 잠금 해제(ESC 누름)일 때 시작 화면 보이기
         controls.addEventListener('unlock', () => {
             blocker.style.display = 'flex';
         });
@@ -133,7 +172,7 @@
                 case 'ArrowRight':
                 case 'KeyD': moveRight = true; break;
                 case 'Space':
-                    if (canJump === true) velocity.y += 350; // 점프 힘
+                    if (canJump === true) velocity.y += 350;
                     canJump = false;
                     break;
             }
@@ -155,10 +194,11 @@
         document.addEventListener('keydown', onKeyDown);
         document.addEventListener('keyup', onKeyUp);
 
-        // 5. 물리 엔진(속도와 방향) 설정
+        // 5. 물리 엔진 및 위치 보관 변수 설정
         let prevTime = performance.now();
-        const velocity = new THREE.Vector3(); // 현재 속도
-        const direction = new THREE.Vector3(); // 이동 방향
+        const velocity = new THREE.Vector3();
+        const direction = new THREE.Vector3();
+        let lastSentPosition = new THREE.Vector3(); // 마지막으로 전송했던 나의 서버 위치
 
         window.addEventListener('resize', () => {
             camera.aspect = window.innerWidth / window.innerHeight;
@@ -172,37 +212,40 @@
 
             const time = performance.now();
 
-            // 마우스 잠금 상태(게임 플레이 중)일 때만 움직임 계산
             if (controls.isLocked === true) {
-                // 이전 화면과 현재 화면 사이의 시간 차이
                 const delta = (time - prevTime) / 1000;
 
-                // 마찰력 적용 (키보드에서 손을 떼면 미끄러지듯 멈추게 함)
                 velocity.x -= velocity.x * 10.0 * delta;
                 velocity.z -= velocity.z * 10.0 * delta;
-                
-                // 중력 적용 (점프 후 바닥으로 떨어지게 함)
                 velocity.y -= 9.8 * 100.0 * delta; 
 
-                // 어느 방향을 누르고 있는지 계산
                 direction.z = Number(moveForward) - Number(moveBackward);
                 direction.x = Number(moveRight) - Number(moveLeft);
-                direction.normalize(); // 대각선 이동 시 속도가 너무 빨라지지 않게 보정
+                direction.normalize();
 
-                // 누른 방향으로 속도 증가
                 if (moveForward || moveBackward) velocity.z -= direction.z * 400.0 * delta;
                 if (moveLeft || moveRight) velocity.x -= direction.x * 400.0 * delta;
 
-                // 계산된 속도를 실제 캐릭터(카메라)에 적용
                 controls.moveRight(-velocity.x * delta);
                 controls.moveForward(-velocity.z * delta);
-                controls.getObject().position.y += (velocity.y * delta); // 위아래 움직임(점프/추락)
+                controls.getObject().position.y += (velocity.y * delta);
 
-                // 바닥과 충돌 처리 (카메라 높이가 2 이하로 떨어지지 않게 함)
                 if (controls.getObject().position.y < 2) {
                     velocity.y = 0;
-                    controls.getObject().position.y = 2; // 캐릭터의 눈높이를 2로 유지
-                    canJump = true; // 바닥에 닿았으니 다시 점프 가능
+                    controls.getObject().position.y = 2;
+                    canJump = true;
+                }
+
+                // [멀티플레이 핵심 트래픽 최적화]
+                // 나의 3D 좌표가 이전 루프 때보다 유의미하게 움직였을 때만 서버에 변경 위치를 보냅니다.
+                const currentPosition = controls.getObject().position;
+                if (currentPosition.distanceToSquared(lastSentPosition) > 0.001) {
+                    socket.emit('playerMovement', {
+                        x: currentPosition.x,
+                        y: currentPosition.y,
+                        z: currentPosition.z
+                    });
+                    lastSentPosition.copy(currentPosition); // 현재 위치 기억하기
                 }
             }
 
