@@ -1,0 +1,87 @@
+<!-- public/index.html -->
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D 멀티플레이어 FPS 게임</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000000;
+            font-family: sans-serif;
+        }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            font-size: 20px;
+            font-weight: bold;
+            pointer-events: none;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">멀티플레이어 FPS 게임 서버 연결 중...</div>
+
+    <!-- 3D 그래픽 라이브러리(Three.js)와 실시간 통신 라이브러리(Socket.io) 가져오기 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    
+    <script>
+        // 서버와 연결을 시도합니다.
+        const socket = io();
+        const uiText = document.getElementById('ui');
+
+        socket.on('connect', () => {
+            uiText.innerText = "서버 연결 완료! 게임 화면 준비 중...";
+        });
+
+        // 3D 공간(Scene), 카메라(Camera), 렌더러(Renderer) 세팅
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB); // 배경을 하늘색으로 설정
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // 조명 추가 (물체가 어둡게 보이지 않도록 전체적인 빛과 방향 빛을 줍니다)
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight.position.set(10, 20, 15);
+        scene.add(directionalLight);
+
+        // 넓은 초록색 바닥 평면 생성
+        const floorGeometry = new THREE.PlaneGeometry(100, 100);
+        const floorMaterial = new THREE.MeshStandardMaterial({ color: 0x34a853 });
+        const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+        floor.rotation.x = -Math.PI / 2; // 평면이 서 있지 않고 바닥으로 눕도록 회전
+        scene.add(floor);
+
+        // 플레이어 시점 위치 설정 (눈높이 y=2, 뒤로 약간 물러난 z=10)
+        camera.position.set(0, 2, 10);
+
+        // 브라우저 창 크기가 바뀔 때 화면 비율 자동 조절
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // 초당 60번씩 화면을 계속 새로고침하며 그려주는 반복 함수
+        function animate() {
+            requestAnimationFrame(animate);
+            renderer.render(scene, camera);
+        }
+        
+        // 실행
+        animate();
+    </script>
+</body>
+</html>
